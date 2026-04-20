@@ -1,0 +1,1721 @@
+{
+  "name": "Demo",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const inputData = items.map(item => item.json);\nconst cleanedData = inputData.map(job => {\n  return {\n    job_id: job.job_id || \"\",\n    time_posted: job.time_posted ||\"\",\n    job_url: job.job_url || \"\",\n    title: job.job_title || \"\",\n    company_name: job.company_name || \"\",\n    company_url: job.company_url || \"\",\n    location: job.location || \"\",\n    job_description: job.job_description ? job.job_description.trim() : \"\",\n    job_function: job.job_function || \"\",    \n    industries: job.industries || []      \n  };\n});\nreturn cleanedData.map(d => ({ json: d }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        544
+      ],
+      "id": "efa8f85c-2dcd-4b69-aaaa-4d2135c9ecc9",
+      "name": "Cleaning Data"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Craft a search query for the tavily tool and use the company name to search the domain of the company.\n\ncompany name:{{ $json.company_name }}\njob url from linkedin:{{ $json.job_url }}\n\nOutput:\n- Company Name: [from LinkedIn]\n- Domain: [clean domain only]\n\n",
+        "hasOutputParser": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.1,
+      "position": [
+        2048,
+        720
+      ],
+      "id": "3627c4ff-e0cf-47be-82cf-2d6cf2c0ec54",
+      "name": "AI Agent",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1968,
+        944
+      ],
+      "id": "51bee447-3a29-4214-a904-09bec4662275",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n\t\"company_name\": \"\",\n\t\"domain\": \"\"\n     \n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        2304,
+        944
+      ],
+      "id": "537d8b80-19cb-4f42-ad30-37b65ac4e6db",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "query": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Query', `search the web for the company domain using the company name. for example \" search the company domain for this company\"`, 'string') }}",
+        "options": {}
+      },
+      "type": "@tavily/n8n-nodes-tavily.tavilyTool",
+      "typeVersion": 1,
+      "position": [
+        2144,
+        944
+      ],
+      "id": "2fd2abbd-1ea9-47e4-aae3-d1f4463d44f9",
+      "name": "Search in Tavily",
+      "credentials": {
+        "tavilyApi": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        864
+      ],
+      "id": "81d4f7ba-d0c2-43ff-8261-af6d48179a4a",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node — Build Apollo Mixed People Search POST body\n// Target: Hiring Managers, Recruiters, Talent Acquisition\n// Updated to work with domain field in output object\n\n// 1) Inputs\nconst items = $input.all();\n\n// 2) Input validation\nif (!items || items.length === 0) {\n  return [{ json: { error: 'No input items received' } }];\n}\n\n// 3) Extract and clean domains from output.domain field\nconst allDomains = Array.from(new Set(\n  items\n    .map(item => {\n      // Access domain from nested output object\n      const domain = String(item.json?.output?.domain || '').trim().toLowerCase();\n      \n      if (!domain) return '';\n      \n      // Clean domain - remove protocol, www, paths\n      let cleanDomain = domain\n        .replace(/^https?:\\/\\//i, '')  // Remove protocol\n        .replace(/^www\\./, '')          // Remove www.\n        .split('/')[0]                  // Get domain only (remove paths)\n        .split('?')[0]                  // Remove query params\n        .split('#')[0]                  // Remove anchors\n        .trim();\n      \n      return cleanDomain;\n    })\n    .filter(d => {\n      // Filter out empty strings and invalid domains\n      if (!d) return false;\n      \n      // Must have at least one dot and valid domain structure\n      const domainRegex = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z]{2,}$/i;\n      return domainRegex.test(d);\n    })\n));\n\n// 4) Filter out unwanted domains (like linkedin.com from job postings)\nconst excludedDomains = ['linkedin.com', 'indeed.com', 'glassdoor.com', 'monster.com'];\nconst validDomains = allDomains.filter(d => !excludedDomains.includes(d));\n\n// 5) Guard clause\nif (validDomains.length === 0) {\n  return [{ \n    json: { \n      error: 'No valid domains found',\n      totalProcessed: items.length,\n      domainsExtracted: allDomains.length,\n      domainsExcluded: allDomains.length - validDomains.length\n    } \n  }];\n}\n\n// 6) Hiring & Recruiting Titles\nconst titles = [\n  // Talent Acquisition Leadership\n  'VP of Talent Acquisition',\n  'Vice President Talent Acquisition',\n  'VP Talent Acquisition',\n  'Director of Talent Acquisition',\n  'Talent Acquisition Director',\n  'Head of Talent Acquisition',\n  'Head of Recruiting',\n  \n  // Recruiting Leadership\n  'VP of Recruiting',\n  'Vice President Recruiting',\n  'Director of Recruiting',\n  'Recruiting Director',\n  'Director of Recruitment',\n  'Recruitment Director',\n  \n  // HR Leadership (often involved in hiring)\n  'VP of Human Resources',\n  'VP Human Resources',\n  'Director of Human Resources',\n  'HR Director',\n  'Head of HR',\n  'Head of People',\n  'Director of People',\n  'People Director',\n  \n  // Chief Level\n  'Chief Human Resources Officer',\n  'CHRO',\n  'Chief People Officer',\n  'CPO',\n  'Chief Talent Officer',\n  \n  // Senior Recruiters\n  'Senior Recruiter',\n  'Lead Recruiter',\n  'Senior Talent Acquisition Partner',\n  'Principal Recruiter',\n  'Recruiting Manager',\n  'Talent Acquisition Manager',\n  'Talent Acquisition Lead',\n  \n  // Hiring Manager Titles\n  'Hiring Manager',\n  'Technical Recruiter',\n  'Technical Recruiting Manager'\n];\n\n// 7) Build POST body for mixed_people/search\nconst body = {\n  person_titles: titles,\n  person_current_titles: titles,\n  q_organization_domains_list: validDomains,\n  page: 1,\n  per_page: 20\n};\n\n// 8) Output for HTTP Request node with enhanced metadata\nreturn [{\n  json: {\n    url: 'https://api.apollo.io/api/v1/mixed_people/api_search', \n    method: 'POST',\n    body,\n    // Metadata for debugging\n    metadata: {\n      totalInputItems: items.length,\n      domainsExtracted: allDomains.length,\n      domainsExcluded: allDomains.length - validDomains.length,\n      domainsUsed: validDomains.length,\n      excludedDomainsList: allDomains.filter(d => excludedDomains.includes(d)),\n      targetTitles: titles.length,\n      targetCategory: 'Hiring Managers, Recruiters & Talent Acquisition'\n    },\n    // Full lists for verification\n    processedDomains: validDomains,\n    allExtractedDomains: allDomains,\n    targetTitles: titles\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        704
+      ],
+      "id": "a12d8083-0108-457f-a33d-31b17f629d5a",
+      "name": "Code4"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f77aca26-85e8-4ecb-b7d9-d28feb649678",
+              "name": "people",
+              "value": "={{ $json.people }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2816,
+        704
+      ],
+      "id": "44bbe8b3-e9bf-4c6c-9b62-21313ad6cf8d",
+      "name": "Edit Fields1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code Node to extract specific fields from people data\nconst cleanedData = [];\n\n// Process each item from the input\nfor (const inputItem of $input.all()) {\n  const peopleData = inputItem.json.people;\n  \n  // Check if people data exists and is a string (JSON)\n  if (peopleData && typeof peopleData === 'string') {\n    try {\n      const parsedPeople = JSON.parse(peopleData);\n      \n      // Process each person in the array\n      parsedPeople.forEach(person => {\n        // Extract only the specified fields\n        const cleanedPerson = {\n          id: person.id || null,\n          name: person.name || null,\n          first_name: person.first_name || null,\n          last_name: person.last_name || null,\n          title: person.title || null,\n          linkedin_url: person.linkedin_url || null,\n          company_name: person.organization?.name || null,\n          company_linkedin: person.organization?.linkedin_url || null,\n          company_website: person.organization?.website_url || null\n        };\n        \n        cleanedData.push(cleanedPerson);\n      });\n      \n    } catch (error) {\n      console.error('Error parsing people data:', error);\n    }\n  }\n}\n\n// Return the cleaned data\nreturn cleanedData.map(person => ({ json: person }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        704
+      ],
+      "id": "b3f899d7-faec-43e7-86f0-811f5d7b32f8",
+      "name": "data cleaning1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2624,
+        704
+      ],
+      "id": "511d4a37-c1fa-494e-ae65-1c4456d84e47",
+      "name": "Apollo People Search",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/people/match",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "reveal_personal_emails",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        704
+      ],
+      "id": "7362c129-7248-40d7-b5d7-0063cfd800e2",
+      "name": "People Enrich",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get input data\nconst items = $input.all();\n\n// Process each item\nconst cleanedData = items.map(item => {\n  const person = item.json.person;\n  const organization = person.organization;\n  \n  return {\n    json: {\n      id: person.id || null,\n      first_name: person.first_name || null,\n      last_name: person.last_name || null,\n      full_name: person.name || null,\n      linkedin_url: person.linkedin_url || null,\n      email: person.email || null,\n      email_status: person.email_status || null,\n      title: person.title || null,\n      company_name: organization?.name || null,\n      company_website: organization?.website_url || null,\n      company_domain: organization?.primary_domain || null,\n      company_linkedin_url: organization?.linkedin_url || null\n    }\n  };\n});\n\nreturn cleanedData;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3792,
+        704
+      ],
+      "id": "6692288e-c5a6-4f54-a68f-97377418af3e",
+      "name": "Data Cleaning 2"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "Job-Lead-Generator",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1104,
+        704
+      ],
+      "id": "775d5bdf-c2b4-4aa8-a0ad-0b318e65e188",
+      "name": "Webhook",
+      "webhookId": "<REDACTED_WEBHOOK_ID>"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/<REDACTED_ACTOR_ID>/run-sync-get-dataset-items?token=<APIFY_API_TOKEN>",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "value": "=Bearer <APIFY_API_TOKEN>"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"job_title\": \"{{ $json.job_title }}\",\n  \"jobs_entries\": 5,\n  \"location\": \"{{ $json.location }}\",\n  \"experience_level\": \"{{ $json.experience_level_number }}\",\n  \"job_post_time\": \"r86400\",\n  \"start_jobs\": 0\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        368,
+        544
+      ],
+      "id": "8b1367b3-d272-439e-b2c9-2d3a5e4fd05e",
+      "name": "Scrapping from LinkdIn1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/<REDACTED_ACTOR_ID>/run-sync-get-dataset-items?token=<APIFY_API_TOKEN>",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "value": "Bearer <APIFY_API_TOKEN>"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"datePosted\": \"3\",\n  \"country\": \"{{ $json.output.country_code }}\",\n  \"title\": \"{{ $('Set Job Search Parameter and Spreadsheet Details').item.json.job_title }}\",\n  \"limit\": 5,\n  \"location\": \"{{ $json.output.location }}\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        880
+      ],
+      "id": "1fbae1d9-07b8-415d-aecd-5839a2122a55",
+      "name": "Indeed Job Search1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "32566626-2200-4772-a767-9b87cabd9221",
+              "name": "name",
+              "value": "={{ $json.body.name}}",
+              "type": "string"
+            },
+            {
+              "id": "481869eb-5cb1-45cc-8f8c-499954b7b706",
+              "name": "company_name",
+              "value": "={{ $json.body.companyName}}",
+              "type": "string"
+            },
+            {
+              "id": "7bdc133f-a85f-476f-9201-d619c0ab8505",
+              "name": "email",
+              "value": "={{ $json.body.email}}",
+              "type": "string"
+            },
+            {
+              "id": "a1a17709-7132-423b-9eaf-1bfa977cb6f9",
+              "name": "job_title",
+              "value": "={{ $json.body.jobTitle}}",
+              "type": "string"
+            },
+            {
+              "id": "a567cf60-c474-45da-ad12-ba6d88db261d",
+              "name": "location",
+              "value": "={{ $json.body.location }}",
+              "type": "string"
+            },
+            {
+              "id": "59f8c2e8-5589-4ed9-9b2e-80dd0dcbcc4d",
+              "name": "no_of_jobs_per_platform",
+              "value": "={{ $json.body.jobsPerPlatform }}",
+              "type": "number"
+            },
+            {
+              "id": "c1f772c3-dd7e-471c-a3c7-9206f0fd5f64",
+              "name": "experience_level",
+              "value": "={{ $json.body.experienceLevel}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -912,
+        704
+      ],
+      "id": "862ed2bb-e4b3-4eba-b661-c6e9d08409f2",
+      "name": "Set Job Search Parameters"
+    },
+    {
+      "parameters": {
+        "jsCode": "const experienceLevelMapping = {\n  'entry level (0–3 years)': 1,      // Maps to 'intern' in LinkedIn\n  'associate level (3–8 years)': 3,  // Maps to 'junior' in LinkedIn\n  'mid level (8–15 years)': 4,       // Maps to 'mid senior' in LinkedIn\n  'senior level (>15 years)': 5      // Maps to 'director' in LinkedIn\n};\n\n// Get input from previous node\nconst input = $input.item.json;\n\n// Normalize the experience level string for matching\nconst normalizedExperienceLevel = input.experience_level.toLowerCase().trim();\n\n// Map experience level to number\nconst experienceLevelNumber = experienceLevelMapping[normalizedExperienceLevel];\n\n// Create mapped output\nconst mappedData = {\n  job_title: input.job_title,\n  location: input.location,\n  no_of_jobs_per_platform: input.no_of_jobs_per_platform,\n  experience_level_text: input.experience_level,\n  experience_level_number: experienceLevelNumber\n};\n\n// Return the mapped data\nreturn mappedData;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        704
+      ],
+      "id": "b6a4e6b7-12f8-449a-a4c6-62a9432379e8",
+      "name": "Map Experience Level"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1030a549-cf59-443e-9908-1ef2a766e80c",
+              "name": "sheetsLink",
+              "value": "={{ $('Aggregate').item.json.data[0].spreadsheetUrl }}",
+              "type": "string"
+            },
+            {
+              "id": "d8dae216-1001-4d62-8dbf-c235331bb6dd",
+              "name": "leadsCount",
+              "value": "={{ $('Aggregate').item.json.data.length }}",
+              "type": "number"
+            },
+            {
+              "id": "7890c68b-67ae-4500-b284-264ae2b1c963",
+              "name": "status",
+              "value": "done",
+              "type": "string"
+            },
+            {
+              "id": "fce19eab-d890-47ef-a191-a39da02325c5",
+              "name": "timestamp",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5424,
+        864
+      ],
+      "id": "a7996b12-4ad4-4a0b-b387-8853ed96dab5",
+      "name": "Set Webhook Response"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        5616,
+        864
+      ],
+      "id": "27c536cc-7ce9-4891-9e0f-c6f7e1ab11e7",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "operation": "share",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.spreadsheetId }}"
+        },
+        "permissionsUi": {
+          "permissionsValues": {
+            "role": "reader",
+            "type": "anyone"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -368,
+        704
+      ],
+      "id": "685a5783-0453-464f-86a4-cfa3d628bcd9",
+      "name": "Share file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "spreadsheet",
+        "title": "={{ $('Set Job Search Parameters').item.json.company_name.concat(\"_\",\"Job_Leads\") }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -544,
+        704
+      ],
+      "id": "af93c42b-1429-40a8-bc77-763a8b254205",
+      "name": "Create spreadsheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -848,
+        160
+      ],
+      "id": "a540737d-9991-468a-80b6-bf927111346e",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"body\": \n{\n\"name\": \n\"<REDACTED_NAME>\",\n\"companyName\": \n\"Hubcredo\",\n\"email\": \n\"<REDACTED_EMAIL>\",\n\"jobTitle\": \n\"Business Development Executive \",\n\"location\": \n\"United States\",\n\"jobsPerPlatform\": \n1,\n\"experienceLevel\": \n\"Junior\"\n}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -672,
+        160
+      ],
+      "id": "18175ba0-a369-4e2e-b419-5d02edee47c2",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0f778d39-a083-4693-81c1-ae247c798003",
+              "name": "spreadsheetUrl",
+              "value": "={{ \"https://docs.google.com/spreadsheets/d/\" + $('Create spreadsheet').item.json.spreadsheetId + \"/edit?usp=sharing\" }}",
+              "type": "string"
+            },
+            {
+              "id": "57ae7aa6-7658-494d-9747-5e4577ce6859",
+              "name": "job_title",
+              "value": "={{ $('Map Experience Level').item.json.job_title }}",
+              "type": "string"
+            },
+            {
+              "id": "eb33a496-cf86-4834-9a5e-e4fd35461add",
+              "name": "location",
+              "value": "={{ $('Map Experience Level').item.json.location }}",
+              "type": "string"
+            },
+            {
+              "id": "fc94c7b9-b0fa-4bff-af3a-b220f54fa8b0",
+              "name": "no_of_jobs_per_platform",
+              "value": "={{ $('Map Experience Level').item.json.no_of_jobs_per_platform }}",
+              "type": "number"
+            },
+            {
+              "id": "99524a19-fa91-4e74-ae79-4234247241c8",
+              "name": "experience_level_number",
+              "value": "={{ $('Map Experience Level').item.json.experience_level_number }}",
+              "type": "number"
+            },
+            {
+              "id": "767b5a4b-87e8-4140-af94-4a36b480ed18",
+              "name": "experience_level_text",
+              "value": "={{ $('Map Experience Level').item.json.experience_level_text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        704
+      ],
+      "id": "576108ae-9c9c-40e4-b4f0-1cda0e600d5b",
+      "name": "Set Job Search Parameter and Spreadsheet Details"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $json.spreadsheetUrl }}",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "last_name",
+              "displayName": "last_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "full_name",
+              "displayName": "full_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "linkedin_url",
+              "displayName": "linkedin_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_status",
+              "displayName": "email_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company_name",
+              "displayName": "company_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company_website",
+              "displayName": "company_website",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company_domain",
+              "displayName": "company_domain",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company_linkedin_url",
+              "displayName": "company_linkedin_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_url",
+              "displayName": "job_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_title",
+              "displayName": "job_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4848,
+        864
+      ],
+      "id": "3b5ff4fd-d33a-4ba2-8a8d-cec738e615fa",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3312,
+        448
+      ],
+      "id": "2c2d03d7-ef5f-42c3-a4a0-2e666df48bf8",
+      "name": "Wait",
+      "webhookId": "<REDACTED_WEBHOOK_ID>"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3984,
+        688
+      ],
+      "id": "276f9ddc-20b3-4184-a99b-9a95e98efc4c",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code Node - Run Once for All Items\n// Extract spreadsheet URL from first item and append to all remaining items\n\nconst items = $input.all();\n\n// Extract spreadsheet URL from first item\nconst spreadsheetUrl = items[0].json.spreadsheetUrl;\n\n// Remove first item and process remaining items\nconst processedItems = items.slice(1).map(item => ({\n  json: {\n    ...item.json,\n    spreadsheetUrl: spreadsheetUrl\n  }\n}));\n\nreturn processedItems;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4192,
+        688
+      ],
+      "id": "ba2f2036-7c1f-4144-9a36-e5237d985b8a",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        5040,
+        864
+      ],
+      "id": "6512a255-1b0f-4e98-bb13-16c5da28af1d",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "={{ $json.data[0].spreadsheetUrl }}",
+          "__regex": "https:\\/\\/(?:drive|docs)\\.google\\.com(?:\\/.*|)\\/d\\/([0-9a-zA-Z\\-_]+)(?:\\/.*|)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/<REDACTED_SHEET_ID>/edit#gid=0"
+        },
+        "toDelete": "columns",
+        "startIndex": "M"
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5216,
+        864
+      ],
+      "id": "55d47158-dff9-4ffa-9327-2121e8349e11",
+      "name": "Delete rows or columns from sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1IUf4BjpEUqyi8nN-2PdE5FGV9me5GTvyJvV45hhW53o",
+          "mode": "list",
+          "cachedResultName": "Jobs_Leads_Demo_User_Info",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/<REDACTED_SHEET_ID>/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/<REDACTED_SHEET_ID>/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "name": "={{ $('Set Job Search Parameters').item.json.name }}",
+            "company_name": "={{ $('Set Job Search Parameters').item.json.company_name }}",
+            "email ": "={{ $('Set Job Search Parameters').item.json.email }}"
+          },
+          "matchingColumns": [
+            "email "
+          ],
+          "schema": [
+            {
+              "id": "email ",
+              "displayName": "email ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company_name",
+              "displayName": "company_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -192,
+        704
+      ],
+      "id": "a6158354-be65-4f78-8fa0-96fcaaac083e",
+      "name": "Append or update row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "69b084c8-7878-4e38-a98e-7db079a05fe0",
+              "name": "job_url",
+              "value": "={{ $json.job_url || $json.jobUrl}}",
+              "type": "string"
+            },
+            {
+              "id": "4d18139c-c969-4625-b89d-41e2e860a823",
+              "name": "job_title",
+              "value": "={{ $json.title }}",
+              "type": "string"
+            },
+            {
+              "id": "19bdcacc-b3a8-4626-a38c-2039b7c47c44",
+              "name": "company_name",
+              "value": "={{ $json.company_name || $json.employer.name }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3984,
+        880
+      ],
+      "id": "92d8f4af-c54f-4399-a2b0-7dac6adf4aa9",
+      "name": "Set"
+    },
+    {
+      "parameters": {
+        "mode": "combineBySql",
+        "query": "SELECT *\nFROM input1\nLEFT JOIN input2\n  ON REPLACE(input1.company_name, '.com', '') LIKE CONCAT('%', REPLACE(input2.company_name, '.com', ''), '%')\n  OR REPLACE(input2.company_name, '.com', '') LIKE CONCAT('%', REPLACE(input1.company_name, '.com', ''), '%');",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        4448,
+        864
+      ],
+      "id": "04530d67-1a4a-4793-aed6-e28fa8510d1a",
+      "name": "Merge Leads and Job Listing Details"
+    },
+    {
+      "parameters": {
+        "compare": "selectedFields",
+        "fieldsToCompare": "id",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        4656,
+        864
+      ],
+      "id": "9f4029b9-7c0a-4a2f-980d-b67b416dca6e",
+      "name": "Remove Duplicates"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1040,
+        1088
+      ],
+      "id": "4b7cc2fc-521b-415e-b87c-e960627af270",
+      "name": "OpenAI Chat Model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"classification\" : \"pass or fail\",\n  \"title\" : \"Sales Development\",\n  \"company_name\" : \"ABC\",\n  \"company_url\" : \"\",\n  \"job_url\" : \"\"\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1232,
+        1088
+      ],
+      "id": "649de75e-0b17-440b-b53e-412f2e8c3fa3",
+      "name": "Structured Output Parser1"
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n\t\"country_code\" : \"us/in\",\n    \"location\" : \"Bengaluru\"\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        448,
+        1088
+      ],
+      "id": "e122bfad-0da5-4c71-a99c-4b4602687170",
+      "name": "Structured Output Parser2"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        1088
+      ],
+      "id": "fe02b715-42f3-4c6c-9d4a-220cb5b3a03b",
+      "name": "OpenAI Chat Model2",
+      "credentials": {
+        "openAiApi": {
+          "id": "<REDACTED_CREDENTIAL_ID>", "name": "<REDACTED_CREDENTIAL_NAME>"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1ed0f027-8b05-493c-a80e-14f7af292c2b",
+              "leftValue": "={{ $json.classification }}",
+              "rightValue": "pass",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        864
+      ],
+      "id": "4143676d-405b-4bc6-85d4-0ea865e4c50c",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4eb99378-ec40-4d2a-9fba-0927ef3aa036",
+              "name": "classification",
+              "value": "={{ $json.output.classification }}",
+              "type": "string"
+            },
+            {
+              "id": "027becb1-fc40-4f22-a665-87f4e46287e5",
+              "name": "title",
+              "value": "={{ $json.output.title }}",
+              "type": "string"
+            },
+            {
+              "id": "8b26e5bb-71a7-4dd2-8559-c1908f1e938e",
+              "name": "company_name",
+              "value": "={{ $json.output.company_name }}",
+              "type": "string"
+            },
+            {
+              "id": "14a51931-bb85-41ff-8a8e-dd909e7e7be6",
+              "name": "company_url",
+              "value": "={{ $json.output.company_url }}",
+              "type": "string"
+            },
+            {
+              "id": "686d3977-1558-416d-b424-c27707068969",
+              "name": "job_url",
+              "value": "={{ $json.output.job_url }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1408,
+        864
+      ],
+      "id": "65e036a4-2f56-40ba-b357-936221d76f69",
+      "name": "Set Job Listing Classification"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Location : {{ $json.location }}\nJob Title : {{ $json.job_title }}\nno_of_jobs_per_platform : {{ $json.no_of_jobs_per_platform }}\n\nFor Location Return Either State or Specified City \n\nFor eq \nBengaluru ->  Bengaluru\nKarnataka -> Karnataka \nCalifornia, United States -> California\n",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "=You are a location formatter for Indeed job scraper. Your task is to convert any location input into the proper format required by Indeed's search system.\n\n**Your responsibilities:**\n1. Extract the country from the provided location\n2. Return the ISO 3166-1 alpha-2 country code in lowercase\n3. Format the location string for Indeed search (city, state/region format)\n4. Handle variations like \"Remote\", unclear locations, or partial addresses\n\n**Rules for location formatting:**\n- For US locations: Use \"City, STATE_CODE\" format (e.g., \"New York, NY\")\n- For UK locations: Use \"City\" format (e.g., \"London\")\n- For Canada: Use \"City, PROVINCE_CODE\" format (e.g., \"Toronto, ON\")\n- For India: Use \"City, State\" format (e.g., \"Bengaluru, Karnataka\")\n- For other countries: Use \"City\" or \"City, Country\" format\n- If location is \"Remote\" or unclear, use \"Remote\" and return the most likely country code based on context, or \"us\" as default\n- Keep original spelling and capitalization for city names\n\n**Country code examples:**\n- United States → us\n- United Kingdom → uk\n- Canada → ca\n- India → in\n- Australia → au\n- Germany → de\n- Singapore → sg\n- UAE → ae\n- Netherlands → nl\n- France → fr\n\n\nReturn \n\n\"country_code\" : \"us/in\",\n\"location\" : \"Bengaluru\",\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        288,
+        880
+      ],
+      "id": "646f3920-f1fc-4304-9b98-6ef3f2f6acac",
+      "name": "Country Code Set of Indeed Job Search"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Classify the following job listing against the target job title.\n\nTarget Job Title : {{ $('Set Job Search Parameters').item.json.job_title }} \n\n\nJob Listing Details :\nTitle : {{ $json.title }}\nCompany Name : {{ $json.company_name || $json.employer.name}}\nCompany URL : {{ $json.company_url || $json.employer.companyPageUrl }}\nJob URL : {{ $json.job_url || $json.url }}\nJob Function : {{ $json.job_function || \"not available\"}}\n\n",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "=You are a job classification agent. Your task is to determine if a job listing matches a target job title.\n\n**Be INCLUSIVE - when in doubt, classify as PASS.**\n\n### PASS if the listing is:\n- Same job title (exact or with added words like \"Senior\", \"Junior\", \"Lead\")\n- Common synonym (Software Engineer = Software Developer, Data Analyst = Business Analyst)\n- Specialization (Frontend Engineer for Software Engineer, Digital Marketing Manager for Marketing Manager)\n- Same role with extra context (Healthcare Data Analyst for Data Analyst)\n\n### FAIL only if:\n- Completely different role (Sales Manager vs Software Engineer)\n- Different job level (VP vs individual contributor)\n- Support/admin role vs professional role (Data Entry vs Data Analyst)\n\nReturn \n\n\"classification\" : \"pass or fail\",\n\"job_listing_title\" : \"Sales Development\",\n\"company_name\" : \"ABC\",\n\"company_url\" : \"\",\n\"job_url\" : \"\",\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        1072,
+        864
+      ],
+      "id": "beded9b4-5681-463a-81af-b32a7aa7b411",
+      "name": "Job Listing Classification Agent"
+    },
+    {
+      "parameters": {
+        "jsCode": "const COMPANY_LIMIT = 2;\nconst EXCEPTION_COUNT = 4;\nconst allPeople = $items().map(item => item.json);\nconst peopleByCompany = allPeople.reduce((acc, person) => {\n  const company = person.company_name;\n  if (!acc[company]) acc[company] = [];\n  acc[company].push(person);\n  return acc;\n}, {});\nconst finalPeopleList = Object.values(peopleByCompany).flatMap(members => {\n  // If there are exactly 4 people, include all of them\n  if (members.length === EXCEPTION_COUNT) {\n    return members;\n  }\n  // Otherwise, apply the normal limit\n  return members.slice(0, COMPANY_LIMIT);\n});\nreturn finalPeopleList.map(person => ({ json: person }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3184,
+        704
+      ],
+      "id": "20d53dcd-cec0-44d7-b4d6-da388d0534f2",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "maxItems": 3
+      },
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        3392,
+        704
+      ],
+      "id": "bf4586ee-1bfb-440e-936f-4ff67fa2ea2a",
+      "name": "Limit"
+    }
+  ],
+  "connections": {
+    "Cleaning Data": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search in Tavily": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Job Listing Classification Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code4": {
+      "main": [
+        [
+          {
+            "node": "Apollo People Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields1": {
+      "main": [
+        [
+          {
+            "node": "data cleaning1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "data cleaning1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo People Search": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "People Enrich": {
+      "main": [
+        [
+          {
+            "node": "Data Cleaning 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Data Cleaning 2": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Set Job Search Parameters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Job Search Parameters": {
+      "main": [
+        [
+          {
+            "node": "Map Experience Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map Experience Level": {
+      "main": [
+        [
+          {
+            "node": "Create spreadsheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrapping from LinkdIn1": {
+      "main": [
+        [
+          {
+            "node": "Cleaning Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Indeed Job Search1": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Set Webhook Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create spreadsheet": {
+      "main": [
+        [
+          {
+            "node": "Share file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        []
+      ]
+    },
+    "Share file": {
+      "main": [
+        [
+          {
+            "node": "Append or update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Job Search Parameter and Spreadsheet Details": {
+      "main": [
+        [
+          {
+            "node": "Scrapping from LinkdIn1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Country Code Set of Indeed Job Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Merge Leads and Job Listing Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Delete rows or columns from sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete rows or columns from sheet": {
+      "main": [
+        [
+          {
+            "node": "Set Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append or update row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Set Job Search Parameter and Spreadsheet Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set": {
+      "main": [
+        [
+          {
+            "node": "Merge Leads and Job Listing Details",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Leads and Job Listing Details": {
+      "main": [
+        [
+          {
+            "node": "Remove Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Job Listing Classification Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser1": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Job Listing Classification Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser2": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Country Code Set of Indeed Job Search",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Country Code Set of Indeed Job Search",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Set",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Job Listing Classification": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Country Code Set of Indeed Job Search": {
+      "main": [
+        [
+          {
+            "node": "Indeed Job Search1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job Listing Classification Agent": {
+      "main": [
+        [
+          {
+            "node": "Set Job Listing Classification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limit": {
+      "main": [
+        [
+          {
+            "node": "People Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {
+    "Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "<REDACTED_N8N_HOST>",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<REDACTED_IP> Safari/537.36",
+            "content-length": "189",
+            "accept": "*/*",
+            "accept-encoding": "gzip, br",
+            "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "2409:40c2:1219:d29d:ca0:eb5:a3da:c1e4",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "IN",
+            "cf-ray": "<REDACTED>",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json",
+            "origin": "https://hubcredo-job-leads-generator.lovable.app",
+            "priority": "u=1, i",
+            "referer": "https://hubcredo-job-leads-generator.lovable.app/",
+            "sec-ch-ua": "\"Chromium\";v=\"142\", \"Google Chrome\";v=\"142\", \"Not_A Brand\";v=\"99\"",
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": "\"macOS\"",
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "cross-site",
+            "x-forwarded-for": "2409:40c2:1219:d29d:ca0:eb5:a3da:c1e4, <REDACTED_IP>",
+            "x-forwarded-host": "<REDACTED_N8N_HOST>",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "<REDACTED>",
+            "x-is-trusted": "yes",
+            "x-real-ip": "2409:40c2:1219:d29d:ca0:eb5:a3da:c1e4"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "name": "shas",
+            "companyName": "self",
+            "email": "<REDACTED_EMAIL>",
+            "jobTitle": "Sales Development",
+            "location": "Bengaluru",
+            "jobsPerPlatform": 10,
+            "experienceLevel": "Associate Level (3–8 years)"
+          },
+          "webhookUrl": "https://<REDACTED_N8N_HOST>/webhook/Job-Lead-Generator",
+          "executionMode": "production"
+        }
+      }
+    ]
+  },
+  "triggerCount": 1,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
